@@ -32,7 +32,8 @@ final class LectureNotes {
    document=new JSONObject().put("report",report);
   }
   JSONObject report=document.getJSONObject("report");
-  for(String field:new String[]{"summary","summary_evidence","homework","homework_review","formulas","formula_review","overview","warnings","draft"})report.remove(field);
+  for(String field:new String[]{"summary","summary_evidence","homework","homework_review","formulas","formula_review","overview","warnings","draft","sections","topic_evidence"})report.remove(field);
+  report.put("topic",subject);
   String reviewPrefix="phone:"+name+":"+UUID.randomUUID()+":";
   for(int i=0;i<segments.length();i++)segments.getJSONObject(i).put("review_key",reviewPrefix+i).put("edit_generation",reviewPrefix);
   document.put("file",name);
@@ -129,6 +130,11 @@ final class LectureNotes {
  }
  static File[] files(Context c,boolean local){File[] fs=(local?localRoot(c):root(c)).listFiles(f->f.getName().endsWith(".wav.json"));if(fs==null)return new File[0];Arrays.sort(fs,Collections.reverseOrder());return fs;}
  static String title(JSONObject value){JSONObject r=value.optJSONObject("report"),m=value.optJSONObject("lesson");String subject=r.optString("subject",m==null?"":m.optString("subject"));String date=m==null?"":m.optString("date");return subject.isEmpty()?value.optString("file"):subject+(date.isEmpty()?"":" · "+date);}
+ static String heading(JSONObject document){
+  JSONObject report=document.optJSONObject("report");
+  String topic=report==null||report.isNull("topic")?"":report.optString("topic").trim();
+  return topic.isEmpty()?title(document):topic;
+ }
  static String text(JSONObject v)throws Exception{return text(v,true);}
  static String summary(JSONObject v)throws Exception{return text(v,false);}
  private static String text(JSONObject v,boolean includeTranscript)throws Exception{
@@ -136,7 +142,7 @@ final class LectureNotes {
   SummarySources.reconcile(r,false,false);
   if(v.has("restored_from"))s.append("Восстановленная версия: ").append(v.getString("restored_from")).append("\n");
   if(r.optBoolean("draft"))s.append("Предварительная расшифровка · может содержать ошибки\n\n");
-  s.append(r.optString("topic",title(v))).append("\n");
+  s.append(heading(v)).append("\n");
   if(m!=null)s.append(m.optString("date")).append("\n");
   String teacher=r.optString("teacher",m==null?"":m.optString("teacher"));if(!teacher.isEmpty())s.append("Преподаватель: ").append(teacher).append("\n");
   if(!r.optString("overview").isEmpty())s.append("\n").append(r.optString("overview")).append("\n");
@@ -144,6 +150,15 @@ final class LectureNotes {
   if(summary!=null&&summary.length()>0){s.append("\nКонспект\n");for(int i=0;i<summary.length();i++){
    s.append("• ").append(summary.get(i)).append("\n");if(sources!=null&&sources.optJSONObject(i)!=null)source(s,sources.getJSONObject(i));
   }}
+  JSONArray sections=r.optJSONArray("sections");
+  if(sections!=null){
+   StringBuilder chapters=new StringBuilder();
+   for(int i=0;i<sections.length();i++){
+    JSONObject chapter=sections.optJSONObject(i);
+    if(chapter!=null&&chapter.has("start"))chapters.append("[").append(time(chapter.optDouble("start"))).append("] ").append(chapter.optString("title")).append("\n");
+   }
+   if(chapters.length()>0)s.append("\nТемы по времени\n").append(chapters);
+  }
   JSONArray rows=includeTranscript?r.optJSONArray("segments"):null;if(includeTranscript)s.append("\nПолный текст\n");if(rows!=null)for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);s.append("[").append((row.has("start")?LectureReaderActivity.clock(row.optDouble("start")):"Без таймкода")).append("] ");if(row.optBoolean("needs_review"))s.append("Проверь по аудио · ");s.append(row.optString("text")).append("\n\n");}
   JSONArray tasks=r.optJSONArray("homework");if(tasks!=null&&tasks.length()>0){s.append("\nЗадания из записи\n");for(int i=0;i<tasks.length();i++){JSONObject task=tasks.optJSONObject(i);if(task==null)continue;s.append("• ").append(task.optString("task"));String deadline=task.optString("deadline");if(!deadline.isEmpty())s.append(" · ").append(deadline);s.append("\n");source(s,task);}}
   JSONArray formulas=r.optJSONArray("formulas");if(formulas!=null)for(int i=0;i<formulas.length();i++){

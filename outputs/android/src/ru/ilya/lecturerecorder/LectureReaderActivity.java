@@ -337,7 +337,7 @@ public class LectureReaderActivity extends Activity {
         textRows.clear();
         pendingSummaryStatus = null;
         finishSummary = null;
-        TextView heading = heading(report.optString("topic", LectureNotes.title(document)), 24);
+        TextView heading = heading(LectureNotes.heading(document), 24);
         body.addView(heading, spaced(-1, -2, 4));
         if ("summary".equals(tab) || "text".equals(tab)) {
             Button map = button("Карта разговора", () -> ConversationMap.show(this, recording,
@@ -377,6 +377,27 @@ public class LectureReaderActivity extends Activity {
             lead.setPadding(dp(16), dp(14), dp(16), dp(14));
             lead.setBackground(surface(ACTIVE, 18));
             body.addView(lead, spaced(-1, -2, 10));
+        }
+        JSONArray chapters = report.optJSONArray("sections");
+        if (chapters != null) {
+            LinearLayout list = card();
+            for (int i = 0; i < chapters.length(); i++) {
+                JSONObject chapter = chapters.optJSONObject(i);
+                if (chapter == null) continue;
+                double time = chapter.optDouble("start");
+                String title = chapter.optString("title");
+                if (!Double.isFinite(time) || time < 0 || title.isEmpty()) continue;
+                int offset = (int) Math.round(time * 1000);
+                if (list.getChildCount() > 0) divider(list);
+                Button link = button(clock(time) + " · " + title, () -> playAt(offset));
+                link.setSingleLine(false);
+                link.setMaxLines(3);
+                list.addView(link, spaced(-1, -2, 4));
+            }
+            if (list.getChildCount() > 0) {
+                body.addView(heading("Темы по времени", 18), spaced(-1, -2, 12));
+                body.addView(list, spaced(-1, -2, 10));
+            }
         }
         if (hasPoints) {
             LinearLayout list = card();

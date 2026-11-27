@@ -60,6 +60,20 @@ public final class PathTest {
   require(corrected.getString("text").equals("Число девяносто не равно семи.")&&corrected.getString("original_text").equals(original),"Ручная правка числа не передана разбору");
   JSONObject editedResult=select(edited.getJSONObject("report").getJSONArray("segments"),"");
   require(editedResult.getJSONArray("summary").getString(0).equals(corrected.getString("text"))&&editedResult.getJSONArray("sources").getJSONObject(0).getDouble("end")==4,"Конспект потерял исправленное число или время");
+  JSONArray chapterRows = new JSONArray().put(new JSONObject().put("id", 7).put("start", 1.25).put("end", 4).put("text", quote));
+  JSONObject chapterReport = select(chapterRows, "KEY: 1").put("segments", chapterRows);
+  chapterReport.put("summary_evidence", chapterReport.remove("sources"));
+  PhoneSummarySelection.addTopics(chapterReport);
+  SummarySources.reconcile(chapterReport, true, true);
+  JSONObject chapter = chapterReport.getJSONArray("sections").getJSONObject(0);
+  require(chapterReport.getString("topic").equals(quote) && chapter.getDouble("start") == 1.25, "Тема потеряла слова или точный таймкод");
+  require(chapter.getString("source_status").equals("confirmed"), "Тема не подтверждена источником");
+  chapterRows.getJSONObject(0).put("text", "Икс равен пяти.");
+  SummarySources.reconcile(chapterReport, true, false);
+  require(!chapterReport.has("topic") && !chapter.has("start"), "Старая тема пережила исправление отрицания");
+  chapterRows.getJSONObject(0).put("text", quote);
+  SummarySources.reconcile(chapterReport, true, false);
+  require(chapterReport.getString("topic").equals(quote) && chapter.getDouble("start") == 1.25, "Подтверждённая тема не вернулась после возврата текста");
   JSONArray rows=cases.getJSONObject(2).getJSONArray("rows");
   PhoneSummaryProgress progress=PhoneSummaryProgress.open(context,name,rows);
   if(args[2].equals("write")){

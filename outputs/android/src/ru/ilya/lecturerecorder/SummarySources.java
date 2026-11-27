@@ -92,6 +92,17 @@ final class SummarySources {
         }
     }
 
+    private static boolean bindTopic(JSONObject topic, JSONArray rows, boolean local, boolean fresh) throws Exception {
+        bind(topic, rows, local, fresh);
+        String title = norm(topic.optString("title"));
+        if (!title.isEmpty() && norm(topic.optString("quote")).contains(title)
+                && "confirmed".equals(topic.optString("source_status"))) return true;
+        remember(topic);
+        for (String key : ACTIVE) topic.remove(key);
+        topic.put("source_status", "needs_review");
+        return false;
+    }
+
     static void reconcile(JSONObject report,boolean local,boolean fresh)throws Exception {
         JSONArray legacy=report.optJSONArray("formulas");
         if(legacy!=null){
@@ -138,6 +149,16 @@ final class SummarySources {
                     anchor.put("task",anchor.getString("source_point"));anchor.remove("source_point");
                 }
             }
+        }
+        JSONObject topic = report.optJSONObject("topic_evidence");
+        if (topic != null) {
+            if (bindTopic(topic, rows, local, fresh)) report.put("topic", topic.getString("title"));
+            else report.remove("topic");
+        }
+        JSONArray chapters = report.optJSONArray("sections");
+        if (chapters != null) for (int i = 0; i < chapters.length(); i++) {
+            JSONObject chapter = chapters.optJSONObject(i);
+            if (chapter != null && chapter.has("quote")) bindTopic(chapter, rows, local, fresh);
         }
         JSONArray warnings=report.optJSONArray("warnings"),updated=new JSONArray();
         if(warnings!=null)for(int i=0;i<warnings.length();i++)if(!warnings.optString(i).startsWith(WARNING))updated.put(warnings.get(i));

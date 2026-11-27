@@ -1,6 +1,7 @@
 package ru.ilya.lecturerecorder;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -43,6 +44,33 @@ final class PhoneSummarySelection {
                 return true;
         }
         return false;
+    }
+
+    static void addTopics(JSONObject report) throws org.json.JSONException {
+        JSONArray anchors = report.optJSONArray("summary_evidence");
+        TreeMap<Double, JSONObject> ordered = new TreeMap<>();
+        if (anchors != null) {
+            for (int i = 0; i < anchors.length(); i++) {
+                JSONObject anchor = anchors.getJSONObject(i);
+                String quote = anchor.getString("quote").trim();
+                double start = anchor.optDouble("start"), end = anchor.optDouble("end");
+                if (quote.length() < 16 || quote.length() > 160 || !Double.isFinite(start)
+                        || !Double.isFinite(end) || start < 0 || end <= start) continue;
+                JSONObject topic = new JSONObject(anchor.toString()).put("title", quote);
+                ordered.putIfAbsent(start, topic);
+            }
+        }
+        JSONArray chapters = new JSONArray();
+        for (JSONObject topic : ordered.values()) {
+            chapters.put(topic);
+            if (chapters.length() == 8) break;
+        }
+        report.put("sections", chapters);
+        if (chapters.length() > 0) {
+            JSONObject first = chapters.getJSONObject(0);
+            report.put("topic", first.getString("title"))
+                    .put("topic_evidence", new JSONObject(first.toString()));
+        }
     }
 
     static void add(String response, int first, int next, JSONArray rows, JSONArray summary, JSONArray sources, JSONArray homework, JSONArray review, Set<String> points, Set<String> tasks) throws Exception {
