@@ -70,11 +70,38 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual((result['moments'][0]['start'],result['moments'][0]['end']),(1,4))
             self.assertNotIn('Выдуманное объяснение',target.with_suffix('.md').read_text())
 
+    def test_single_quote_needs_no_overview_call(self):
+        with tempfile.TemporaryDirectory() as folder:
+            proposal = dict(self.proposal(), topics=[
+                dict(segment_id=0, title='Куликовская битва'),
+                dict(segment_id=0, title='Битва 1381 года'),
+            ])
+            _, result, calls = self.run_saved_transcript(Path(folder), [self.row()], proposal)
+            self.assertEqual(calls, 1)
+            self.assertEqual(result['topic'], 'Куликовская битва')
+            self.assertEqual(result['sections'], [dict(title='Куликовская битва', start=1)])
+
+    def test_same_quote_keeps_the_first_matching_timestamp(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rows = [self.row(), dict(self.row(), id=1, start=6, end=8)]
+            proposal = dict(summary=[
+                dict(quote=self.quote, segment_id=1),
+                dict(quote=self.quote, segment_id=0),
+            ])
+            _, result, calls = self.run_saved_transcript(Path(folder), rows, proposal)
+            self.assertEqual(calls, 1)
+            self.assertEqual(result['summary'], [self.quote])
+            self.assertEqual(result['summary_evidence'][0]['start'], 1)
+
     def test_same_response_cannot_publish_a_doubtful_phrase(self):
         with tempfile.TemporaryDirectory() as folder:
-            _,result,_=self.run_saved_transcript(Path(folder),[self.row(needs_review=True)],self.proposal())
+            proposal = dict(self.proposal(), topics=[dict(segment_id=0, title='Куликовская битва')])
+            _,result,calls=self.run_saved_transcript(Path(folder),[self.row(needs_review=True)],proposal)
             self.assertEqual(result['summary'],[])
             self.assertEqual(result['moments'],[])
+            self.assertEqual(result['sections'], [])
+            self.assertIsNone(result['topic'])
+            self.assertEqual(calls, 1)
             self.assertEqual(result['segments'][0]['text'],self.quote)
             self.assertTrue(result['segments'][0]['needs_review'])
 
@@ -83,7 +110,7 @@ class PipelineTests(unittest.TestCase):
             root=Path(folder);target,old,_=self.run_saved_transcript(root,[self.row()],self.proposal())
             original=target.read_bytes()
             target,new,calls=self.run_saved_transcript(root,[self.row(needs_review=True)],self.proposal())
-            self.assertEqual(calls,2)
+            self.assertEqual(calls,1)
             self.assertEqual(new['summary'],[]);self.assertEqual(new['moments'],[])
             archived=[target.parent/'history'/target.stem/(revision+'.json') for revision in versions(target)]
             self.assertIn(original,[path.read_bytes() for path in archived])

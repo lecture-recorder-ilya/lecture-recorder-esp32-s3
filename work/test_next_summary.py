@@ -29,6 +29,37 @@ class NextSummaryTests(unittest.TestCase):
         self.assertEqual(result['summary'],[])
         self.assertEqual(rows[0]['text'],text)
 
+    def test_chapter_title_requires_the_cited_segment_and_full_words(self):
+        rows = self.rows('Сегодня обсуждаем локальный максимум. Это не глобальный максимум.')
+        rows.append(dict(id=8, start=4, end=5, text='Потом возьмём производную.'))
+        result = ai_worker.validate_part(dict(topics=[
+            dict(segment_id=7, title='Локальный максимум'),
+            dict(segment_id=7, title='глобальный максимум'),
+            dict(segment_id=7, title='окальный максимум'),
+            dict(segment_id=7, title='производную'),
+            dict(segment_id=[8], title='производную'),
+            dict(segment_id=8, title='производную'),
+        ]), rows)
+        self.assertEqual(result['topics'], [dict(start=1, title='Локальный максимум'),
+                                           dict(start=4, title='производную')])
+
+    def test_overview_title_must_be_in_selected_quotes(self):
+        notes = ['На этом отрезке есть локальный максимум.', 'Дальше обсудим производную.']
+        chosen, title = ai_worker.select_overview(notes, lambda *_: dict(topic='локальный максимум', selected=[1]))
+        self.assertEqual(chosen, notes[1:])
+        self.assertIsNone(title)
+        _, title = ai_worker.select_overview(notes, lambda *_: dict(topic='Локальный максимум', selected=[0]))
+        self.assertEqual(title, 'Локальный максимум')
+
+    def test_topic_without_id_requires_a_unique_confirmed_occurrence(self):
+        quote = 'Сегодня обсудим принцип умножения.'
+        topic = dict(title='принцип умножения')
+        rows = self.rows(quote)
+        self.assertEqual(ai_worker.validate_part(dict(topics=[topic]), rows)['topics'],
+                         [dict(start=1, title='принцип умножения')])
+        rows.append(dict(id=8, start=4, end=5, text=quote, needs_review=True))
+        self.assertEqual(ai_worker.validate_part(dict(topics=[topic]), rows)['topics'], [])
+
     def test_cancelled_assignment_same_or_next_row_is_not_homework(self):
         for separate in (False, True):
             text = 'На дом решите задачу 15.'
