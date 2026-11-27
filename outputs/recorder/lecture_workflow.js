@@ -327,7 +327,17 @@
    }
    if(report.draft)return summary;
    if(!report.overview&&!report.summary?.length)summary.append(node('p','Недостаточно разборчивой речи для содержательного конспекта.','muted'));
-   if(report.sections?.length){summary.append(node('h4','Темы по времени'));const chapters=node('div',undefined,'reader-chapters');for(const section of report.sections){const b=node('button',clock(section.start)+' · '+section.title,'reader-chapter');b.onclick=()=>{show('text');seek(card,section.start)};chapters.append(b)}summary.append(chapters)}
+   const sections=(report.sections||[]).filter(section=>Number.isFinite(section?.start));
+   if(sections.length){
+    summary.append(node('h4','Темы по времени'));
+    const chapters=node('div',undefined,'reader-chapters');
+    for(const section of sections){
+     const b=node('button',clock(section.start)+' · '+section.title,'reader-chapter');
+     b.onclick=()=>{show('text');seek(card,section.start)};
+     chapters.append(b);
+    }
+    summary.append(chapters);
+   }
    if(report.homework?.length){summary.append(node('h4','Что задано'));for(const task of report.homework){const p=node('article');p.append(node('p',task.task));if(task.quote){const quote=node('blockquote',task.quote);p.append(quote)}const b=node('button','Проверить по записи · '+clock(task.start),'reader-chapter');b.onclick=()=>{show('text');seek(card,task.start)};p.append(b);summary.append(p)}}
    if(report.formulas?.length&&typeof formulaRows==='function'){summary.append(node('h4','Формулы из объяснения'));formulaRows(summary,report,card)}
    if(pending())summary.append(node('p','В расшифровке осталось мест для проверки: '+pending()+'. Сверь их со звуком перед подготовкой к занятию.','summary-caution'));

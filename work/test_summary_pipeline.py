@@ -79,7 +79,15 @@ class PipelineTests(unittest.TestCase):
             _, result, calls = self.run_saved_transcript(Path(folder), [self.row()], proposal)
             self.assertEqual(calls, 1)
             self.assertEqual(result['topic'], 'Куликовская битва')
-            self.assertEqual(result['sections'], [dict(title='Куликовская битва', start=1)])
+            section, = result['sections']
+            self.assertEqual((section['title'], section['start'], section['source_status']),
+                             ('Куликовская битва', 1, 'confirmed'))
+            edited = copy.deepcopy(result)
+            edited['segments'][0]['text'] = 'Куликовская битва упоминается позже.'
+            edited = ai_worker.reconcile_sources(edited)
+            self.assertIsNone(edited['topic'])
+            self.assertNotIn('start', edited['sections'][0])
+            self.assertNotIn('Темы по времени', markdown(edited))
 
     def test_same_quote_keeps_the_first_matching_timestamp(self):
         with tempfile.TemporaryDirectory() as folder:

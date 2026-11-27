@@ -40,8 +40,8 @@ class NextSummaryTests(unittest.TestCase):
             dict(segment_id=[8], title='производную'),
             dict(segment_id=8, title='производную'),
         ]), rows)
-        self.assertEqual(result['topics'], [dict(start=1, title='Локальный максимум'),
-                                           dict(start=4, title='производную')])
+        self.assertEqual([(row['start'], row['title']) for row in result['topics']],
+                         [(1, 'Локальный максимум'), (4, 'производную')])
 
     def test_overview_title_must_be_in_selected_quotes(self):
         notes = ['На этом отрезке есть локальный максимум.', 'Дальше обсудим производную.']
@@ -55,8 +55,8 @@ class NextSummaryTests(unittest.TestCase):
         quote = 'Сегодня обсудим принцип умножения.'
         topic = dict(title='принцип умножения')
         rows = self.rows(quote)
-        self.assertEqual(ai_worker.validate_part(dict(topics=[topic]), rows)['topics'],
-                         [dict(start=1, title='принцип умножения')])
+        section, = ai_worker.validate_part(dict(topics=[topic]), rows)['topics']
+        self.assertEqual((section['start'], section['title'], section['quote']), (1, 'принцип умножения', quote))
         rows.append(dict(id=8, start=4, end=5, text=quote, needs_review=True))
         self.assertEqual(ai_worker.validate_part(dict(topics=[topic]), rows)['topics'], [])
 

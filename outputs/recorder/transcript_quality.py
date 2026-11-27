@@ -171,9 +171,12 @@ def markdown(report):
         source=(report.get('summary_evidence') or [])[index]
         lines.extend('  '+text for text in source_lines(source))
     for title, field in [('Темы по времени', 'sections'), ('Акценты преподавателя', 'highlights'), ('Задания из записи', 'homework')]:
-        if report.get(field):
+        items = report.get(field) or []
+        if field == 'sections':
+            items = [item for item in items if isinstance(item, dict) and number(item.get('start'))]
+        if items:
             lines.extend(['', '## ' + title, ''])
-            for item in report[field]:
+            for item in items:
                 prefix='['+timecode(item['start'])+'] ' if field=='sections' and number(item.get('start')) else ''
                 lines.append('- '+prefix + (item.get('title') or item.get('point') or item.get('task') or ''))
                 if item.get('quote'):

@@ -67,6 +67,18 @@ def source_roles(anchor,rows):
     return []
 
 
+def bind_topic(anchor, rows, fresh):
+    result = bind(anchor, rows, fresh)
+    title = norm(anchor.get('title', ''))
+    if title and title in norm(anchor.get('quote', '')) and result['source_status'] == 'confirmed':
+        return result
+    result.setdefault('original_source', {key: result[key] for key in ('quote', *ACTIVE) if key in result})
+    for key in ACTIVE:
+        result.pop(key, None)
+    result['source_status'] = 'needs_review'
+    return result
+
+
 def reconcile(report,fresh=False):
     result=copy.deepcopy(report);rows=result.get('segments') or [];pending=0
     points=result.get('summary') or [];sources=result.get('summary_evidence') or []
@@ -114,6 +126,13 @@ def reconcile(report,fresh=False):
     if 'moments' in result:
         from learning_moments import supported_moments
         result['moments']=supported_moments(result['moments'],rows,fresh)
+    if isinstance(result.get('topic_evidence'), dict):
+        topic = bind_topic(result['topic_evidence'], rows, fresh)
+        result['topic_evidence'] = topic
+        result['topic'] = topic['title'] if topic['source_status'] == 'confirmed' else None
+    if isinstance(result.get('sections'), list):
+        result['sections'] = [bind_topic(section, rows, fresh) if isinstance(section, dict) and 'quote' in section
+                              else section for section in result['sections']]
     warnings=[x for x in result.get('warnings',[]) if not str(x).startswith(WARNING)]
     if pending:warnings.append(f'{WARNING} нужно сверить — {pending}.')
     if warnings or 'warnings' in result:result['warnings']=warnings

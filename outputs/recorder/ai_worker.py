@@ -87,7 +87,8 @@ def topic_section(topic, texts):
     if not row or row.get('needs_review'):
         return None
     title = grounded_title(topic.get('title'), [row['text']])
-    return {'start': row['start'], 'title': title} if title else None
+    return dict(title=title, quote=row['text'], start=row['start'], end=row['end'],
+                segment_id=row['id']) if title else None
 
 
 def select_overview(notes, infer):
@@ -549,9 +550,11 @@ def run(audio_path, result_path, progress_path, transcribe_only=False, transcrip
                 sections.setdefault(topic['start'], topic)
         notes, topic = select_overview([item['quote'] for item in summary_evidence.values()], infer)
         sections = sorted(sections.values(), key=lambda item: item['start'])
-        if not topic:
-            topic = next((section['title'] for section in sections
-                          if not notes or grounded_title(section['title'], notes)), None)
+        topic_source = next((dict(summary_evidence[normalized(note)], title=topic)
+                             for note in notes if grounded_title(topic, [note])), None)
+        if topic_source is None:
+            topic_source = next((section for section in sections
+                                 if not notes or grounded_title(section['title'], notes)), None)
         homework, seen = [], set()
         for part in parts:
             for task in part['homework']:
@@ -563,7 +566,7 @@ def run(audio_path, result_path, progress_path, transcribe_only=False, transcrip
         result = {'subject':subjects[0] if len(subjects)==1 else None,
                   'teacher':teachers[0] if len(teachers)==1 else None,
                   'summary':notes, 'summary_evidence':[summary_evidence[normalized(note)] for note in notes if normalized(note) in summary_evidence], 'teacher_remarks':remarks(displayed_segments,role_map), 'homework':homework, 'homework_review':list({(v['segment_id'],normalized(v['quote']),v['utterance_kind']):v for p in parts for v in p['homework_review']}.values()), 'highlights':merge_highlights(parts), 'segments':displayed_segments, 'excluded_asides':list(excluded.values()),
-                  'topic':topic,
+                  'topic':topic_source['title'] if topic_source is not None else None,
                   'overview':' '.join(notes[:3])[:1500],
                   'formulas':merge_formulas(list({(v['segment_id'],normalized(v['quote'])):v for p in parts for v in p['formulas']}.values()),context_audit.get('formulas',[])),
                   'formula_review':[v for p in parts for v in p['formula_review']],
@@ -572,6 +575,8 @@ def run(audio_path, result_path, progress_path, transcribe_only=False, transcrip
                   'transcript':'\n'.join(f"[{s['start']:.1f}] {s['text']}" for s in displayed_segments), 'duration':duration,
                   'evidence':{key:value for p in parts for key,value in p['evidence'].items()},
                   'warnings': ['ИИ может ошибаться: проверь ДЗ и акценты по цитатам и записи.']}
+        if topic_source is not None:
+            result['topic_evidence'] = topic_source
         if len(subjects)>1:
             result['warnings'].append('В записи несколько возможных предметов: '+', '.join(subjects))
         if len(teachers)>1:
