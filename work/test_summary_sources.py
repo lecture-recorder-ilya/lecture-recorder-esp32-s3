@@ -53,6 +53,73 @@ class SourceTests(unittest.TestCase):
                         homework=[dict(quote=quote,task=quote,start=1,end=4,segment_id=7)])
             self.assertEqual(len(reconcile(report,fresh=True)['homework']),1)
 
+    def test_deadline_correction_in_new_and_saved_reports(self):
+        from ai_worker import validate_part
+        from transcript_quality import markdown
+        quote = 'На дом подготовьте отчёт. Сдайте до пятницы.'
+        rows = [dict(id=1, start=2, end=5, text=quote)]
+        proposal = dict(quote=quote, segment_id=1, deadline='до пятницы')
+        old = validate_part(dict(homework=[proposal]), rows)
+        for correction, latest in [
+            ('Нет, давайте до понедельника.', 'до понедельника'),
+            ('Нет, переносим на понедельник.', 'на понедельник'),
+            ('Переносим срок на понедельник.', 'на понедельник'),
+            ('Срок переносится с пятницы на понедельник.', 'на понедельник'),
+        ]:
+            with self.subTest(correction=correction):
+                current = rows + [dict(id=2, start=5, end=8, text=correction)]
+                stale = validate_part(dict(homework=[proposal]), current)['homework'][0]
+                self.assertIsNone(stale['deadline'])
+                new = validate_part(dict(homework=[dict(proposal, deadline=latest)]), current)
+                checked = reconcile(dict(new, segments=current), fresh=True)
+                self.assertEqual(checked['homework'][0]['deadline'], latest)
+                self.assertEqual(checked['homework'][0]['end'], 8)
+                saved = reconcile(dict(old, segments=current))
+                self.assertFalse(saved['homework'])
+                review = saved['homework_review'][0]
+                self.assertNotIn('deadline', review)
+                self.assertEqual(review['end'], 8)
+                self.assertIn(correction, markdown(saved))
+                self.assertEqual(reconcile(saved), saved)
+
+    def test_saved_assignment_cancelled_or_unrelated_followup(self):
+        quote = 'На дом подготовьте отчёт до пятницы.'
+        task = dict(quote=quote, task=quote, deadline='до пятницы')
+        rows = [dict(id=1, start=2, end=5, text=quote)]
+        for text, start, active in [('Задание отменяется.', 5, False),
+                                    ('Нет, проектор работает.', 5, True),
+                                    ('Не отменяем задание.', 5, True),
+                                    ('Нет, сдавать не надо.', 5, False),
+                                    ('Задание отменяется.', 18, True)]:
+            with self.subTest(text=text, start=start):
+                current = rows + [dict(id=2, start=start, end=start+2, text=text)]
+                saved = reconcile(dict(homework=[task], segments=current))
+                self.assertEqual(bool(saved['homework']), active)
+                if active:
+                    self.assertEqual(saved['homework'][0]['deadline'], 'до пятницы')
+                else:
+                    self.assertNotIn('deadline', saved['homework_review'][0])
+
+    def test_saved_summary_missing_a_correction_is_flagged_until_rebuilt(self):
+        quote = 'Договорились отправить договор в пятницу.'
+        report = dict(summary=[quote], segments=[dict(id=1, start=0, end=2, text=quote)])
+        saved = reconcile(report)
+        saved['segments'].append(dict(id=2, start=2, end=4, text='Нет, переносим на понедельник.'))
+        checked = reconcile(saved)
+        self.assertEqual(checked['summary_evidence'][0]['source_reason'], 'correction')
+        self.assertNotIn('start', checked['summary_evidence'][0])
+        self.assertEqual(reconcile(checked), checked)
+        checked['segments'].pop()
+        self.assertEqual(reconcile(checked)['summary'], [quote])
+
+    def test_old_deadline_inside_corrected_quote_is_rechecked(self):
+        quote = 'На дом подготовьте отчёт. Срок переносится с 15.11 на 20.11.'
+        rows = [dict(id=1, start=2, end=5, text=quote)]
+        for deadline, expected in [('15.11', None), ('20.11', '20.11')]:
+            task = dict(quote=quote, task=quote, deadline=deadline)
+            saved = reconcile(dict(homework=[task], segments=rows))
+            self.assertEqual(saved['homework'][0]['deadline'], expected)
+
     def report(self):
         quote='Икс не равен пяти.'
         return dict(summary=[quote],summary_evidence=[dict(quote=quote,segment_id=7,start=1,end=4)],

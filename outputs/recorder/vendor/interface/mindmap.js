@@ -56,7 +56,7 @@ globalThis.ZuMind = (() => {
   }
 
   function outline(title, topics, extra, key) {
-    const quote=r=>({title:r.text,start:r.start,end:r.end??r.start,kind:r.kind||"speech",recording:key,status:r.kind==="review"?"needs_review":"transcript",note:r.reason || r.note || "",children:(r.references || []).map(x=>({title:x.text,start:x.start,end:x.end,kind:"speech",children:[]}))});
+    const quote=r=>({title:r.text,start:r.start,end:r.end??r.start,kind:r.kind||"speech",recording:key,status:r.kind==="review"?"needs_review":"transcript",note:r.reason || r.note || "",children:(r.references || []).map(x=>({title:x.text,start:x.start,end:x.end,kind:x.kind || "speech",children:[]}))});
     const branches=topics.map(topic=>{
       const children=[],byKind=new Map();
       for(const row of topic.rows){
@@ -70,12 +70,16 @@ globalThis.ZuMind = (() => {
     return {version:1,recording:key,title,children:branches};
   }
 
+  function statusSuffix(kind) {
+    return kind==="review" || kind==="superseded" ? " ("+roles[kind]+")" : "";
+  }
+
   function archive(tree) {
     const zip=globalThis.fflate;
     let serial=0;
     const convert=node=>{
       const timed=Number.isFinite(node.start) && node.kind;
-      const topic={id:"zu-"+(++serial),class:"topic",title:timed?stamp(node.start)+"  "+node.title:node.title};
+      const topic={id:"zu-"+(++serial),class:"topic",title:timed?stamp(node.start)+"  "+node.title+statusSuffix(node.kind):node.title};
       if(timed)topic.notes={plain:{content:[tree.title,stamp(node.start)+"–"+stamp(node.end),roles[node.kind],node.note].filter(Boolean).join("\n")}};
       if(node.children?.length)topic.children={attached:node.children.map(convert)};
       return topic;
@@ -155,5 +159,5 @@ globalThis.ZuMind = (() => {
     section.dispose=()=>observer?.disconnect();
     return section;
   }
-  return {groups,outline,archive,graphical,roles};
+  return {groups,outline,archive,graphical,roles,statusSuffix};
 })();

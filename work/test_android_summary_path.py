@@ -45,6 +45,47 @@ public final class PathTest {
     require(rows.toString().equals(before),"Изменён исходный текст");
    }
   }
+  String agreement = "Договорились отправить договор в пятницу.";
+  String update = "Нет, переносим на понедельник.";
+  JSONArray discussion = new JSONArray()
+      .put(new JSONObject().put("text", agreement).put("start", 1).put("end", 4))
+      .put(new JSONObject().put("text", update).put("start", 4.2).put("end", 6));
+  JSONObject correctedDecision = select(discussion, "KEY: 1").getJSONArray("sources").getJSONObject(0);
+  require(correctedDecision.getString("quote").equals(agreement + " " + update)
+      && correctedDecision.getDouble("start") == 1 && correctedDecision.getDouble("end") == 6,
+      "Поправка к договорённости осталась за пределами цитаты");
+  discussion.getJSONObject(1).put("text", "Переносим срок на понедельник.");
+  require(select(discussion, "KEY: 1").getJSONArray("sources").getJSONObject(0).getDouble("end") == 6,
+      "Перенос срока без вводного слова потерян");
+  discussion.getJSONObject(1).put("text", update).put("needs_review", true);
+  require(select(discussion, "KEY: 1").getJSONArray("summary").length() == 0,
+      "Сомнительная поправка оставила старый срок в конспекте");
+  discussion.getJSONObject(1).put("needs_review", false).put("text", "Нет доступа к базе.");
+  require(select(discussion, "KEY: 1").getJSONArray("summary").getString(0).equals(agreement),
+      "Посторонняя реплика попала в договорённость");
+  discussion.getJSONObject(1).put("text", "Нет переносим на вторник");
+  require(select(discussion, "KEY: 1").getJSONArray("sources").getJSONObject(0).getDouble("end") == 6,
+      "Поправка без запятой потеряна");
+  discussion.getJSONObject(1).put("start", 20).put("end", 22);
+  require(select(discussion, "KEY: 1").getJSONArray("summary").getString(0).equals(agreement),
+      "Удалённая реплика ошибочно присоединена к договорённости");
+  discussion.getJSONObject(1).put("start", 4.2).put("end", 6);
+  discussion.getJSONObject(0).put("text", "К следующей паре подготовьте отчёт.");
+  for (String answer : new String[]{"", "TASK: 1"}) {
+   discussion.getJSONObject(0).put("text", "К следующей паре подготовьте отчёт. Не отменяем задание.");
+   discussion.getJSONObject(1).put("text", "Спасибо.");
+   require(select(discussion, answer).getJSONArray("homework").length() == 1, "Отрицание сняло задание");
+   discussion.getJSONObject(0).put("text", "К следующей паре подготовьте отчёт.");
+   for (String cancellation : new String[]{"Сдавать его не надо.", "Отменяем задание.", "Задание отменили.", "Домашнее задание отменяется."}) {
+    discussion.getJSONObject(1).put("text", cancellation);
+    require(select(discussion, answer).getJSONArray("homework").length() == 0,
+        "Отмена отдельной фразой потеряна: " + cancellation);
+   }
+   discussion.getJSONObject(1).put("text", "Срок переносим на понедельник.").put("speaker_role", "student");
+   JSONObject originalTask = select(discussion, answer).getJSONArray("homework").getJSONObject(0);
+   require(originalTask.getDouble("end") == 4, "Срок из реплики студента приписан преподавателю");
+   discussion.getJSONObject(1).remove("speaker_role");
+  }
   Context context=new Context(new File(args[1]));String name="lecture-2026-11-23-00-00-00-555555.wav";
   String quote="Икс не равен пяти.";
   JSONObject unicode=new JSONObject().put("segments",new JSONArray().put(new JSONObject().put("id",7).put("start",1).put("end",4).put("text","Икс\u00a0не\u2003равен\u0085пяти.\u001c")))

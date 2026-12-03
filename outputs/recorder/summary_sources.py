@@ -3,6 +3,8 @@ import hashlib
 import math
 import re
 
+from homework_evidence import CANCELLED_HOMEWORK, LABELS, classify, following_corrections, grounded_deadline
+
 NOTICE='Источник нужно сверить.'
 WARNING='Источники конспекта:'
 ACTIVE=('start','end','segment_id','source_fingerprint')
@@ -21,9 +23,11 @@ def fingerprint(rows,first=0):
 
 def matches(quote,rows):
     target=norm(quote);found=[]
+    if not target:return found
     for first in range(len(rows)):
         text='';span=[]
-        for row in rows[first:]:
+        for index in range(first, len(rows)):
+            row = rows[index]
             start,end=row.get('start'),row.get('end')
             if (type(start) not in (int,float) or type(end) not in (int,float)
                 or not math.isfinite(start) or not math.isfinite(end) or not 0<=start<end
@@ -35,7 +39,7 @@ def matches(quote,rows):
     return found
 
 
-def bind(anchor,rows,fresh=False):
+def bind(anchor,rows,fresh=False,check_followup=False):
     result=copy.deepcopy(anchor);candidates=matches(result.get('quote',''),rows)
     trusted=[(first,span) for first,span in candidates if not any(r.get('needs_review') and not r.get('reviewed') for r in span)]
     prior_hash=result.get('source_fingerprint') or result.get('original_source',{}).get('source_fingerprint')
@@ -44,7 +48,11 @@ def bind(anchor,rows,fresh=False):
         precise=[(first,span) for first,span in trusted if result.get('start')==span[0]['start'] and result.get('end')==span[-1]['end']
                  and result.get('segment_id') in (first,span[0].get('id',first))]
     selected=precise[0] if len(precise)==1 else trusted[0] if len(candidates)==len(trusted)==1 else None
-    if selected:
+    correction = False
+    if selected and check_followup:
+        first, span = selected
+        correction = any(following_corrections(rows, first + len(span) - 1))
+    if selected and not correction:
         first,span=selected
         shifted=result.get('start')!=span[0]['start'] or result.get('end')!=span[-1]['end'] or result.get('segment_id')!=span[0].get('id',first)
         if shifted and 'original_source' not in result:result['original_source']={k:result[k] for k in ('quote',*ACTIVE) if k in result}
@@ -56,15 +64,35 @@ def bind(anchor,rows,fresh=False):
         result.setdefault('original_source',{k:result[k] for k in ('quote',*ACTIVE) if k in result})
         for key in ACTIVE:result.pop(key,None)
         result.update(source_status='needs_review',source_note=NOTICE,
-                      source_reason='ambiguous' if len(candidates)>1 else 'uncertain' if candidates else 'not_found')
+                      source_reason='correction' if correction else 'ambiguous' if len(candidates)>1 else 'uncertain' if candidates else 'not_found')
     return result
 
 
-def source_roles(anchor,rows):
-    for first,span in matches(anchor.get('quote',''),rows):
-        if fingerprint(span,first)==anchor.get('source_fingerprint'):
-            return [row.get('speaker_role') for row in span]
-    return []
+def review_homework(anchor, rows):
+    for first, span in matches(anchor['quote'], rows):
+        if fingerprint(span, first) != anchor['source_fingerprint']:
+            continue
+        corrections = list(following_corrections(rows, first + len(span) - 1))
+        if corrections or CANCELLED_HOMEWORK.search(norm(anchor['quote'])):
+            anchor['quote'] = ' '.join(row['text'] for row in span + corrections)
+            if corrections:
+                anchor['end'] = corrections[-1]['end']
+                anchor.pop('source_fingerprint', None)
+                anchor = bind(anchor, rows, fresh=True)
+            kind = 'correction'
+            note = 'В записи есть уточнение или отмена. Проверьте поручение и срок.'
+        else:
+            roles = [row.get('speaker_role') for row in span]
+            if not any(role in ('student', 'audience') for role in roles):
+                return None
+            kind = classify(anchor['quote'], roles)
+            note = LABELS[kind]
+        anchor.update(verification_status='needs_review', utterance_kind=kind, review_note=note)
+        anchor.pop('task', None)
+        anchor.pop('deadline', None)
+        anchor['candidate_task'] = anchor['quote']
+        return anchor
+    return None
 
 
 def bind_topic(anchor, rows, fresh):
@@ -87,7 +115,7 @@ def reconcile(report,fresh=False):
     for index,point in enumerate(points):
         anchor=sources[index] if index<len(sources) and isinstance(sources[index],dict) else dict(quote=point)
         original=anchor.get('source_point',point)
-        anchor=bind(anchor,rows,fresh)
+        anchor=bind(anchor,rows,fresh,check_followup=True)
         if anchor['source_status']=='needs_review':
             anchor['source_point']=original;points[index]=original+'\n'+NOTICE;pending+=1
         else:
@@ -107,15 +135,12 @@ def reconcile(report,fresh=False):
                     anchor['task']=original+'\n'+NOTICE;anchor.pop('deadline',None)
             elif field=='homework' and 'source_point' in anchor:anchor['task']=anchor.pop('source_point')
             if field=='homework' and anchor['source_status']=='confirmed':
-                roles=source_roles(anchor,rows)
-                if any(role in ('student','audience') for role in roles):
-                    from homework_evidence import classify,LABELS
-                    kind=classify(anchor.get('quote',''),roles)
-                    anchor.update(verification_status='needs_review',utterance_kind=kind,review_note=LABELS[kind])
-                    anchor['candidate_task']=anchor.pop('task',anchor.get('quote',''))
-                    anchor.pop('deadline',None)
-                    reassigned.append(anchor)
+                review = review_homework(anchor, rows)
+                if review:
+                    reassigned.append(review)
                     continue
+                if 'deadline' in anchor:
+                    anchor['deadline'] = grounded_deadline(anchor['deadline'], anchor['quote'])
             items.append(anchor)
         if field in result:result[field]=items
     if reassigned:

@@ -37,10 +37,14 @@ final class PhoneSummaryEvidence {
             "(?<![\\p{L}])(?:не|ни|но|или|если|при|для|без|из|к|на|в|с|до|по|о|об|некой|такого|равен|равна|равно|плюс|минус)[ .,!?:;…]*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern CANCELLED = Pattern.compile(
-            "задани[ея]\\s+отмен(?:ено|яется)|отменяю\\s+(?:задани[ея]|домашн[\\p{L}]*\\s+работ[\\p{L}]*)|на дом\\s+(?:ничего\\s+)?не\\s+задаю",
+            "(?:домашнее\\s+)?задани[ея]\\s+отмен(?:ено|яется|или|яем|яю)|(?<!не\\s)отмен(?:яю|яем|или)\\s+(?:задани[ея]|домашн[\\p{L}]*\\s+(?:работ|задани)[\\p{L}]*)|на дом\\s+(?:ничего\\s+)?не\\s+задаю",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    private static final Pattern AGREEMENT = Pattern.compile(
+            "(?<![\\p{L}])(?:договорились|решили|решено|согласовали|утвердили|срок)(?![\\p{L}])",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern CORRECTION = Pattern.compile(
-            "^(?:нет(?:[, :]|$)|(?:срок|дат[ау])\\s|задани[ея]\\s+отмен|отменяю\\s+задани[ея])",
+            "^(?:нет(?:[,.:]|$|\\s+(?:перенос|не\\s|срок|сдайте|отмен))|(?:срок|дат[ау])\\s|перен(?:осим|если)\\s+(?:срок|на|с)\\s"
+            + "|отмен(?:яем|яю|или)(?![\\p{L}])|(?:сдавать|делать|готовить)(?:\\s+[\\p{L}]+){0,3}\\s+не\\s+(?:надо|нужно))",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     static void add(String response, int first, int next, JSONArray segments, JSONArray summary,
@@ -76,28 +80,20 @@ final class PhoneSummaryEvidence {
         }
         for (int index : exercises) {
             JSONObject row = segments.getJSONObject(index);
-            String quote = row.getString("text");
-            double end = row.getDouble("end");
-            boolean uncertain = row.optBoolean("needs_review");
-            for (int i = index + 1; i < Math.min(segments.length(), index + 3); i++) {
-                JSONObject following = segments.getJSONObject(i);
-                double gap = following.getDouble("start") - end;
-                if (gap < -.25 || gap > 2 || !CORRECTION.matcher(following.getString("text")).find()) break;
-                quote += " " + following.getString("text");
-                end = following.getDouble("end");
-                uncertain |= following.optBoolean("needs_review");
-            }
+            JSONObject evidence = withCorrections(segments, index, true);
+            if (evidence == null) continue;
+            String quote = evidence.getString("quote");
             String taskContext = REPLACED_DEADLINE.matcher(quote).replaceAll("$1");
-            if (uncertain || CANCELLED.matcher(quote).find())continue;
+            if (CANCELLED.matcher(quote).find()) continue;
             String kind=HomeworkEvidence.kind(quote,row);
             if(!kind.equals("assignment")) {
-                homeworkReview.put(anchor(row,index,quote).put("end",end).put("verification_status","needs_review")
+                homeworkReview.put(evidence.put("verification_status","needs_review")
                         .put("utterance_kind",kind).put("review_note",HomeworkEvidence.note(kind)));
                 continue;
             }
             if (EXCLUDED_TASK.matcher(taskContext).find()
                     || !tasks.add(quote)) continue;
-            homework.put(anchor(row, index, quote).put("end", end).put("task", quote));
+            homework.put(evidence.put("task", quote));
         }
     }
 
@@ -123,7 +119,28 @@ final class PhoneSummaryEvidence {
         if (openCondition(quote)) {
             return index + 1 < segments.length() ? conditional(segments, index, index + 1) : null;
         }
+        if (AGREEMENT.matcher(quote).find()) return withCorrections(segments, index, false);
         return anchor(row, index, quote);
+    }
+
+    private static JSONObject withCorrections(JSONArray segments, int index, boolean homework) throws JSONException {
+        JSONObject row = segments.getJSONObject(index);
+        if (row.optBoolean("needs_review")) return null;
+        String quote = row.getString("text").trim();
+        double end = row.getDouble("end");
+        for (int i = index + 1; i < Math.min(segments.length(), index + 3); i++) {
+            JSONObject following = segments.getJSONObject(i);
+            double gap = following.getDouble("start") - end;
+            String text = following.getString("text").trim();
+            if (gap < -.25 || gap > 2) break;
+            if (!CORRECTION.matcher(text).find() && !CANCELLED.matcher(text).lookingAt()) break;
+            String role = following.optString("speaker_role");
+            if (homework && ("student".equals(role) || "audience".equals(role))) break;
+            if (following.optBoolean("needs_review")) return null;
+            quote += " " + text;
+            end = following.getDouble("end");
+        }
+        return anchor(row, index, quote).put("end", end);
     }
 
     private static JSONObject conditional(JSONArray segments, int first, int next) throws JSONException {

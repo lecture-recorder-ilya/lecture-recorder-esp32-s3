@@ -12,6 +12,16 @@ JSON_PATH = "com/vaadin/external/google/android-json/0.0.20131108.vaadin1/androi
 JSON_SHA256 = "dfb7bae2f404cfe0b72b4d23944698cb716b7665171812a0a4d0f5926c0fac79"
 
 STUBS = {
+    "Log.java": """package android.util;
+public final class Log {
+    public static int w(String tag, String message, Throwable error) { return 0; }
+}
+""",
+    "RecordingMoments.java": """package ru.ilya.lecturerecorder;
+final class RecordingMoments {
+    static void clear(android.content.Context context, String file) {}
+}
+""",
     "Context.java": """package android.content;
 import java.io.File;
 public final class Context {
@@ -90,6 +100,12 @@ public final class SummaryStateTest {
             JSONObject staged = LectureNotes.prepareTranscript(context, NAME, "Повтор", read(target),
                     segments(NEW_TEXT), "gigaam-v3");
             require(staged.getJSONObject("report").optBoolean("local_summary_pending"), "Staged transcript is not ready for summary");
+            JSONObject generated = read(target);
+            generated.getJSONObject("report").put("topic_evidence", new JSONObject().put("quote", OLD_TEXT));
+            JSONObject refreshed = LectureNotes.prepareTranscript(context, NAME, "Повтор", generated,
+                    segments(NEW_TEXT), "gigaam-v3").getJSONObject("report");
+            require(!refreshed.has("topic_evidence") && "Математика".equals(refreshed.getString("topic")),
+                    "Тема из старой расшифровки осталась после повторного разбора");
             require(prior.equals(Store.read(target)) && !history.exists(), "Staging replaced the previous ready result");
 
             try {

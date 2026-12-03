@@ -68,6 +68,17 @@ class NextSummaryTests(unittest.TestCase):
             result = ai_worker.validate_part(dict(homework=[dict(quote=rows[0]['text'],segment_id=7)]),rows)
             self.assertEqual(result['homework'],[])
 
+    def test_agreement_includes_immediate_correction_or_waits_for_review(self):
+        quote = 'Договорились отправить договор в пятницу.'
+        update = 'Нет, переносим на понедельник.'
+        rows = self.rows(quote) + [dict(id=8, start=4, end=6, text=update)]
+        proposal = dict(summary=[dict(quote=quote, segment_id=7)])
+        result = ai_worker.validate_part(proposal, rows)
+        self.assertEqual(result['summary'], [quote + ' ' + update])
+        self.assertEqual(result['summary_evidence'][0]['end'], 6)
+        rows[1]['needs_review'] = True
+        self.assertEqual(ai_worker.validate_part(proposal, rows)['summary'], [])
+
     def test_transferred_deadline_requires_latest_context(self):
         for separate in (False, True):
             text = 'На дом решите задачу 15. Сдайте до пятницы.'

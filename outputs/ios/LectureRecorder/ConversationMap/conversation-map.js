@@ -11,6 +11,7 @@ globalThis.ZuConversation = (() => {
   const actions = /(?:^|[^а-я])(?:поручаю|поручили|я (?:подготовлю|отправлю|сделаю|проверю|пришлю|беру на себя)|возьму на себя|срок сдачи)(?:$|[^а-я])/u;
   const uncertain = /(?:[«»"]|(?:^|[^а-я])(?:если|допустим|якобы|вроде|наверное|возможно|вряд ли|может быть|кажется|похоже|будто|ли|бы|уточните|спросил[аи]?|спрашивал[аи]?|(?:сказал[аи]?|говорил[аи]?|утверждал[аи]?|пишут|рассказал[аи]?),? что|напомни(?:те)?|пока думаем|под вопросом|сомневаюсь|не помн(?:ю|им|ит|ят)|не зна(?:ю|ем|ет|ют)|не уверен[аы]?|не факт|не ясно|неясно|не могу|не (?:до конца )?(?:решили|договорились|согласовали|утвердили)|не (?:приняли|подтвердили)|не (?:надо|нужно))(?=$|[^а-я]))/u;
   const cancellation = /(?:отмен(?:яем|ен[аоы]?|или|яется|ить решение)|отзыва(?:ю|ем)|больше не (?:в силе|актуальн)|(?:переносим|перенесли)|снимаем с повестки|решение утратило силу)/u;
+  const deniedChange = /(?:^|[^а-я])(?:не (?:был[аои]? |будем )?(?:отмен|перенес|перенос|отзыва|снимаем с повестки)|(?:отменять|переносить) не(?=$|[^а-я]))/u;
   const labels = {pinned:"Важное", summary:"Из конспекта", decisions:"Договорённости", changes:"Отменено или изменено", actions:"Что сделать", questions:"Вопросы", explanations:"Объяснения", examples:"Примеры", review:"Проверить на слух"};
   const dateWords = [/понедельник/u,/вторник/u,/сред(?:а|у|ы|е|ой)(?=$|[^а-я])/u,/четверг/u,/пятниц/u,/суббот/u,/воскресень/u];
   const subjects = [/макет/u,/отчет/u,/экзамен/u,/встреч/u,/созвон/u,/чертеж/u,/сда(?:ть|ча|чи|ем)/u,/доклад/u,/проект/u];
@@ -18,9 +19,9 @@ globalThis.ZuConversation = (() => {
   function terms(text, patterns) { return patterns.flatMap((ex,i)=>ex.test(text)?[i]:[]); }
   function overlaps(a,b) { return a.some(value=>b.includes(value)); }
   function classify(text) {
-    const words=normal(text);
+    const words=normal(text).replace(/\s+/gu," ");
     if(text.includes("?")) return "questions";
-    if(uncertain.test(words) || /(?:пока|еще|ещё) не (?:решили|определились)|отменять не|(?:не|не будем) (?:отменя|перенос)/u.test(words)) return "speech";
+    if(uncertain.test(words) || deniedChange.test(words) || /(?:пока|еще) не (?:решили|определились)/u.test(words)) return "speech";
     if(proposal.test(words)) return "proposal";
     if(cancellation.test(words)) return "changes";
     if(decision.test(words) || acceptance.test(words)) return "decisions";
@@ -49,13 +50,18 @@ globalThis.ZuConversation = (() => {
         if(acceptance.test(words) && !row.references && row.text.split(/\s+/).length<3) row.kind="speech";
         else agreed.push(row);
       } else if(row.kind==="changes") {
-        const dates=terms(words,dateWords), scope=terms(words,subjects);
+        const changedFrom = /переносим|перенесли/u.test(words)
+          ? words.replace(/(?:^|\s)на\s+([а-я]+)/gu, (phrase, target) => terms(target,dateWords).length ? " " : phrase)
+          : words;
+        const dates=terms(changedFrom,dateWords), scope=terms(words,subjects);
         const candidates=agreed.filter(prior=>{
           if(prior.kind!=="decisions") return false;
           const previous=normal([prior.text,...(prior.references || []).map(r=>r.text)].join(" "));
           const oldScope=terms(previous,subjects);
           if(scope.length && oldScope.length && !overlaps(scope,oldScope)) return false;
-          return (dates.length && overlaps(dates,terms(previous,dateWords))) || (scope.length && overlaps(scope,oldScope));
+          const oldDates=terms(previous,dateWords);
+          if(dates.length && oldDates.length && !overlaps(dates,oldDates)) return false;
+          return overlaps(dates,oldDates) || overlaps(scope,oldScope);
         });
         if(candidates.length===1) {
           candidates[0].kind="superseded"; row.references=[candidates[0]];
@@ -178,9 +184,9 @@ globalThis.ZuConversation = (() => {
       const li=element("li","zu-map-leaf");
       const tap=element("button","zu-map-listen");tap.type="button";
       tap.disabled=data.canPlay===false;
-      tap.setAttribute("aria-label","Слушать с "+time(row.start)+". "+row.text);
+      tap.setAttribute("aria-label","Слушать с "+time(row.start)+". "+row.text+ZuMind.statusSuffix(row.kind));
       const when=element("span","zu-map-time",time(row.start));
-      if(row.kind==="review") when.append(element("small","zu-map-warn","Проверить на слух"));
+      if(row.kind==="review" || row.kind==="superseded") when.append(element("small","zu-map-warn",ZuMind.roles[row.kind]));
       tap.append(when,element("span","zu-map-quote",row.text));
       if(row.reason) tap.append(element("small","zu-map-note",row.reason));
       if(row.note) tap.append(element("small","zu-map-note",row.note));
@@ -200,7 +206,7 @@ globalThis.ZuConversation = (() => {
       if(row.references?.length) {
         const source=element("details","zu-map-references"),summary=element("summary",null,"Связанные реплики · "+row.references.length);source.append(summary);
         for(const ref of row.references) {
-          const link=element("button","zu-map-listen",time(ref.start)+"  "+ref.text);link.type="button";link.disabled=data.canPlay===false;
+          const link=element("button","zu-map-listen",time(ref.start)+"  "+ref.text+ZuMind.statusSuffix(ref.kind));link.type="button";link.disabled=data.canPlay===false;
           link.onclick=()=>data.play(ref.start);source.append(link);
         }
         li.append(source);
@@ -266,9 +272,9 @@ globalThis.ZuConversation = (() => {
           lines.push("","## "+plain(group.title));
           const entries=compact && group.id.startsWith("topic-")?group.rows.slice(0,3):group.rows;
           for(const row of entries) {
-            lines.push("- "+time(row.start)+"  "+plain(row.text));
+            lines.push("- "+time(row.start)+"  "+plain(row.text)+ZuMind.statusSuffix(row.kind));
             if(row.reason || row.note) lines.push("  - "+plain(row.reason || row.note));
-            for(const source of row.references || []) lines.push("  - "+time(source.start)+"  "+plain(source.text));
+            for(const source of row.references || []) lines.push("  - "+time(source.start)+"  "+plain(source.text)+ZuMind.statusSuffix(source.kind));
           }
         }
         return lines.join("\n");
@@ -300,7 +306,7 @@ globalThis.ZuConversation = (() => {
           if(level===0) lines.push("# "+text);
           else if(level===1) lines.push("","## "+text);
           else if(level===2 && !node.kind) lines.push("","### "+text);
-          else lines.push("  ".repeat(Math.max(0,level-3))+"- "+(Number.isFinite(node.start)?time(node.start)+"  ":"")+text+(node.note?" ("+node.note+")":""));
+          else lines.push("  ".repeat(Math.max(0,level-3))+"- "+(Number.isFinite(node.start)?time(node.start)+"  ":"")+text+ZuMind.statusSuffix(node.kind)+(node.note?" ("+node.note+")":""));
           for(const child of node.children || []) append(child,level+1);
         }
         append(full(),0);

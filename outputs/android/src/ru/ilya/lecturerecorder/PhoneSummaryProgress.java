@@ -8,7 +8,7 @@ import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.Set;
 final class PhoneSummaryProgress {
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private final File file;
     private final String transcript;
     private boolean canSave = true;

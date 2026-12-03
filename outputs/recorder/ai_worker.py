@@ -22,6 +22,7 @@ from formula_evidence import check as check_formula, REASONS as FORMULA_REASONS,
 from transcript_quality import annotate, assess
 from summary_sources import reconcile as reconcile_sources
 from homework_evidence import classify as homework_kind, LABELS as HOMEWORK_LABELS
+from homework_evidence import CANCELLED_HOMEWORK, following_corrections, grounded_deadline
 from summary_history import save as save_summary
 
 ROOT = Path(__file__).resolve().parent
@@ -121,7 +122,7 @@ def open_condition(text):
                  or not re.search(r'[,;:]\s*\S|\sто\s+', text[start.end():])))
 
 
-def summary_anchor(item, texts):
+def summary_anchor(item, texts, include_corrections=False):
     anchor = highlight_anchor(item, texts)
     if not anchor:
         return None
@@ -138,6 +139,8 @@ def summary_anchor(item, texts):
             break
         last += 1
     selected = rows[first:last+1]
+    if include_corrections:
+        selected.extend(following_corrections(rows, last))
     quote = ' '.join(row['text'] for row in selected)
     if any(not -.25 <= right['start'] - left['end'] <= 2
            for left, right in zip(selected, selected[1:])):
@@ -148,7 +151,7 @@ def summary_anchor(item, texts):
     if CONDITION_START.match(normalized(quote)) and any(row.get('needs_review') for row in selected):
         return None
     return dict(quote=quote,
-                start=rows[first]['start'], end=rows[last]['end'], segment_id=rows[first]['id'])
+                start=selected[0]['start'], end=selected[-1]['end'], segment_id=selected[0]['id'])
 
 
 def highlight_anchor(item, texts):
@@ -184,53 +187,9 @@ def merge_highlights(parts):
     return sorted(result, key=lambda item: item['start'])
 
 
-UNSET_DEADLINE = re.compile(
-    r'\b(?:срок|дат[ау])\s+(?:(?:ещ[её]|пока)\s+)*(?:'
-    r'не\s+(?:утвержд[её]н\w*|определ[её]н\w*|извест\w*|назнач\w*)|'
-    r'(?:уточним|сообщу|назову)\s+(?:позже|потом))\b')
-TENTATIVE_WORD = r'(?:возможно|вероятно|ориентировочно|примерно|приблизительно|около|предварительно)'
-TENTATIVE_DEADLINE_PREFIX = re.compile(
-    r'\b(?:не|' + TENTATIVE_WORD + r')[,\s]+(?:(?:к|до|в|на)\s+)?$')
-TENTATIVE_DEADLINE_SUFFIX = re.compile(
-    r'^\s*,?\s*(?:(?:это\s+)?(?:пока\s+)?' + TENTATIVE_WORD + r'\b|не\s+(?:надо|нужно)\b)')
-TENTATIVE_DEADLINE = re.compile(r'\b' + TENTATIVE_WORD + r'\b|^не\s+(?:к|до|в|на)\b')
 REPLACED_DEADLINE = re.compile(
     r'(\b(?:к|до)\s+[\w./:-]+(?:\s+\w+)?\s+)не\s+(?:надо|нужно)'
     r'(?=\s*,\s*(?:а\s+)?(?:сдайте|сдать)\s+(?:к|до)\s+)')
-CANCELLED_HOMEWORK = re.compile(r'\b(?:задани[ея]\s+отмен(?:ено|яется)|отменяю\s+(?:задани[ея]|домашн\w*\s+работ\w*)|на дом\s+(?:ничего\s+)?не\s+задаю)\b')
-HOMEWORK_CORRECTION = re.compile(r'^(?:нет(?:[, :]|$)|(?:срок|дат[ау])\s|задани[ея]\s+отмен|отменяю\s+задани[ея])')
-DEADLINE_CHANGE = re.compile(r'\bсрок\s+(?:переносится|переносим|перенес[её]н|теперь)\b')
-
-
-def homework_anchor(item, texts):
-    anchor = summary_anchor(item, texts)
-    if not anchor:
-        return None
-    rows = sorted(texts.values(), key=lambda row: (row['start'], row['id']))
-    first = next(i for i,row in enumerate(rows) if row['id'] == anchor['segment_id'])
-    last = next(i for i in range(first,len(rows)) if rows[i]['end'] == anchor['end']
-                and ' '.join(row['text'] for row in rows[first:i+1]) == anchor['quote'])
-    for row in rows[last+1:last+3]:
-        if not -.25 <= row['start']-anchor['end'] <= 2 or not HOMEWORK_CORRECTION.match(normalized(row['text'])):
-            break
-        anchor = dict(anchor,quote=anchor['quote']+' '+row['text'],end=row['end'])
-    return anchor
-
-
-def grounded_deadline(value, quote):
-    quote = normalized(quote)
-    if not isinstance(value, str) or not value.strip() or UNSET_DEADLINE.search(quote):
-        return None
-    phrase = normalized(value)
-    if TENTATIVE_DEADLINE.search(phrase):
-        return None
-    pattern = r'(?<!\w)(?<!\d[.,:/-])' + re.escape(phrase) + r'(?!\w|[.,:/-]\d)'
-    changed = max((m.end() for m in DEADLINE_CHANGE.finditer(quote)), default=0)
-    for match in re.finditer(pattern, quote):
-        if (match.start() >= changed and not TENTATIVE_DEADLINE_PREFIX.search(quote[:match.start()])
-                and not TENTATIVE_DEADLINE_SUFFIX.search(quote[match.end():])):
-            return value.strip()
-    return None
 
 
 def grounded_formula(latex, quote):
@@ -279,7 +238,7 @@ def validate_part(part, segments):
                 segment = next((s for s in texts.values() if normalized(item) and normalized(item) in normalized(s['text'])), None)
                 item = dict(quote=item, segment_id=segment['id']) if segment else {}
             if not isinstance(item, dict): continue
-            anchor = summary_anchor(item, texts)
+            anchor = summary_anchor(item, texts, include_corrections=True)
             if not anchor or len(anchor['quote']) > 1500:
                 continue
             if any(uncertain_quote_rows(anchor, texts)):
@@ -292,7 +251,7 @@ def validate_part(part, segments):
     for item in part.get('homework', []) if isinstance(part.get('homework'), list) else []:
         if not isinstance(item, dict):
             continue
-        anchor = homework_anchor(item, texts)
+        anchor = summary_anchor(item, texts, include_corrections=True)
         if not anchor or len(anchor['quote']) > 1500:
             continue
         if any(uncertain_quote_rows(anchor, texts)):

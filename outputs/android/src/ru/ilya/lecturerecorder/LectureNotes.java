@@ -32,8 +32,10 @@ final class LectureNotes {
    document=new JSONObject().put("report",report);
   }
   JSONObject report=document.getJSONObject("report");
+  if(report.has("topic_evidence")||report.optString("topic").trim().isEmpty()){
+   report.put("topic",report.optString("subject",subject));
+  }
   for(String field:new String[]{"summary","summary_evidence","homework","homework_review","formulas","formula_review","overview","warnings","draft","sections","topic_evidence"})report.remove(field);
-  report.put("topic",subject);
   String reviewPrefix="phone:"+name+":"+UUID.randomUUID()+":";
   for(int i=0;i<segments.length();i++)segments.getJSONObject(i).put("review_key",reviewPrefix+i).put("edit_generation",reviewPrefix);
   document.put("file",name);
