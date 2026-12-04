@@ -61,6 +61,40 @@ def _attach_unrecognized_audio(rows, gaps, offset, start, end):
     return rows
 
 
+def restore_word_onsets(rows, previous_start=0):
+    result = []
+    for row in rows:
+        value = row
+        recognition = row.get('recognition') if isinstance(row.get('recognition'), dict) else {}
+        evidence = recognition.get('word_evidence') or []
+        words = row.get('words') or []
+        offset = recognition.get('audio_offset')
+        start, end = row.get('start'), row.get('end')
+        numbers = (offset, start, end, previous_start)
+        valid = all(type(t) in (int, float) and math.isfinite(t) for t in numbers)
+        if (row.get('timing') == 'asr_words' and valid and 0 <= offset <= start < end
+                and isinstance(evidence, list) and evidence and isinstance(words, list) and words
+                and all(isinstance(w, dict) and isinstance(w.get('text'), str) for w in evidence)
+                and isinstance(words[0], dict) and isinstance(words[0].get('word'), str)
+                and isinstance(row.get('text'), str)
+                and lexical(row['text']) == ''.join(lexical(w['text']) for w in evidence)
+                and lexical(words[0]['word']) == lexical(evidence[0]['text'])):
+            first = evidence[0]
+            times = (first.get('start'), first.get('end'), words[0].get('start'), words[0].get('end'))
+            if all(type(t) in (int, float) and math.isfinite(t) for t in times):
+                left, right = offset + first['start'], offset + first['end']
+                recovered = round(max(left, previous_start), 3)
+                if (offset <= left < start < right and words[0]['start'] == start
+                        and start < words[0]['end'] <= end and recovered < start):
+                    value = dict(row, start=recovered,
+                                 timing_start_original=row.get('timing_start_original', start),
+                                 words=[dict(words[0], start=recovered), *words[1:]])
+        result.append(value)
+        if type(value.get('start')) in (int, float) and math.isfinite(value['start']):
+            previous_start = value['start']
+    return result
+
+
 def phrase_rows(text, recognition, offset, start, end, first_id=0):
     gaps = list(recognition.get('unrecognized_voice', []))
     if gaps:

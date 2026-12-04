@@ -1,7 +1,7 @@
 import argparse,json,os,wave
 from transcript_cache import identity,prepare,checkpoint
 from asr_windows import audio_window,boundary_at_pause
-from asr_segments import phrase_rows
+from asr_segments import phrase_rows,restore_word_onsets
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 PROJECT=ROOT.parent.parent
@@ -39,6 +39,10 @@ def _run(audio_path,result_path,progress_path,allow_fast_character):
    step=20*rate
    expected=identity(audio_path,decoder.engine)
    old=prepare(cache,expected,total,step)
+   recovered=restore_word_onsets(old['segments'])
+   if recovered!=old['segments']:
+    old=dict(old,segments=recovered)
+    save(cache,old)
    if old['complete']:
     save(progress_path,done);return
    segments=old['segments']
@@ -56,9 +60,10 @@ def _run(audio_path,result_path,progress_path,allow_fast_character):
      terms=(context['prompt'] or '').split(', ') if context['prompt'] else []
      text=clean_asr_text(decoder.transcribe(samples,terms,speech=profile,emit_start=emit_start,emit_end=emit_end))
      if decoder.engine!=expected['engine']:raise CharacterWeightsChanged()
-     segments.extend(phrase_rows(text,decoder.last,read_start/rate,
+     rows=phrase_rows(text,decoder.last,read_start/rate,
                                  read_start/rate+max(emit_start,first),
-                                 min(duration,read_start/rate+min(emit_end,last)),len(segments)))
+                                 min(duration,read_start/rate+min(emit_end,last)),len(segments))
+     segments.extend(restore_word_onsets(rows,segments[-1]['start'] if segments else 0))
     if offset + step < total:
      save(cache,checkpoint(expected,segments,duration,offset+step))
      budget.checkpoint(force=True)
