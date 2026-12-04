@@ -92,6 +92,28 @@ public class TokenTimeTests {
     joined.accept(new JSONArray().put(w("не",16.5,17.72,true)),25);joined.finish();
     result=repeated.finish();assert result.getJSONObject(0).getString("text").equals("не не");
     break;
+   case "glued":
+    PhonePhrases joinedPhrases=new PhonePhrases();
+    PhoneWordTimeline seam=new PhoneWordTimeline(joinedPhrases,2);
+    seam.accept(new JSONArray().put(w("Принято.в.",17.5,18.3,false)),18);
+    seam.accept(new JSONArray().put(w("Принято.во.",17.54,18.42,true)),25);
+    seam.finish();
+    result=joinedPhrases.finish();
+    assert result.length()==1 : result;
+    JSONObject merged=result.getJSONObject(0);
+    assert merged.getString("text").equals("Принято.во.");
+    assert merged.getBoolean("needs_review") && merged.getJSONArray("word_reviews").length()==1;
+    assert merged.getJSONArray("word_alternatives").getJSONObject(0).getString("word").equals("Принято.в.");
+    same(merged.getDouble("start"),17.5);same(merged.getDouble("end"),18.42);
+    PhonePhrases separate=new PhonePhrases();
+    seam=new PhoneWordTimeline(separate,2);
+    seam.accept(new JSONArray().put(w("Завтра.до.",17,17.4,true)),18);
+    seam.accept(new JSONArray().put(w("Завтра.дом.",17.4,18,true)).put(w("15.11",19,19.5,true)).put(w("А.С.",20.5,21,true)),25);
+    seam.finish();
+    result=separate.finish();
+    assert result.length()==4 : result;
+    for(int i=0;i<4;i++)assert result.getJSONObject(i).getBoolean("needs_review")== (i<2);
+    break;
    case "fallback":
     PhonePhrases recovered=new PhonePhrases();PhoneWordTimeline tail=new PhoneWordTimeline(recovered,2);
     tail.accept(new JSONArray().put(w("место.",6.5,6.8,true)),18.5);
@@ -160,6 +182,7 @@ class Tests(unittest.TestCase):
     def run_case(self,name):
         subprocess.run([self.jdk/'bin/java','-ea','-cp',self.cp,'ru.ilya.lecturerecorder.TokenTimeTests',name],check=True)
 
+    def test_glued_overlap_preserves_alternative_and_real_repetitions(self):self.run_case('glued')
     def test_live_callback_emits_each_completed_phrase_once(self):self.run_case('live_phrases')
     def test_punctuation_cannot_move_speech(self):self.run_case('punctuation')
     def test_only_digital_silence_can_move_start(self):self.run_case('silence_trim')

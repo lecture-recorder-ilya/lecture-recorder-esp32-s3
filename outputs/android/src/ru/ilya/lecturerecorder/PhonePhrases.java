@@ -9,11 +9,13 @@ import org.json.JSONObject;
 
 final class PhonePhrases {
     private static final Pattern WORD = Pattern.compile("[\\p{L}\\p{N}]");
+    private static final Pattern GLUED = Pattern.compile("[А-Яа-яЁё]{3,}[.,!?;:]+[А-Яа-яЁё]");
     private final Consumer<JSONObject> onPhrase;
     private final JSONArray segments = new JSONArray();
     private final StringBuilder text = new StringBuilder();
     private JSONArray wordTimes = new JSONArray();
     private JSONArray wordReviews = new JSONArray();
+    private JSONArray alternatives = new JSONArray();
     private double start, end, confidence;
     private boolean uncertain, sentenceEnd;
     private int count;
@@ -24,6 +26,10 @@ final class PhonePhrases {
 
     PhonePhrases(Consumer<JSONObject> onPhrase) {
         this.onPhrase = onPhrase;
+    }
+
+    static boolean glued(String token) {
+        return GLUED.matcher(token).find();
     }
 
     void accept(JSONArray words) throws JSONException {
@@ -44,11 +50,13 @@ final class PhonePhrases {
             end = until;
             double score = word.optDouble("conf", 1);
             confidence += score;
-            boolean wordUncertain = score < .55 || word.optDouble("speech_conf", score) < .55 || word.optBoolean("needs_review");
+            boolean wordUncertain = glued(token) || score < .55 || word.optDouble("speech_conf", score) < .55 || word.optBoolean("needs_review");
             uncertain |= wordUncertain;
             if (wordUncertain && WORD.matcher(token).find()) {
                 wordReviews.put(new JSONArray().put(firstChar).put(text.length()));
             }
+            JSONObject alternative = word.optJSONObject("alternative");
+            if (alternative != null) alternatives.put(alternative);
             sentenceEnd = token.matches(".*[.!?…][»\\\"’)]*$");
             count++;
         }
@@ -65,6 +73,7 @@ final class PhonePhrases {
             JSONObject phrase = new JSONObject().put("start", start).put("end", end).put("text", text.toString())
                     .put("needs_review", uncertain || confidence / count < .78).put("word_times", wordTimes)
                     .put("word_reviews", wordReviews);
+            if (alternatives.length() > 0) phrase.put("word_alternatives", alternatives);
             segments.put(phrase);
             onPhrase.accept(phrase);
         }
@@ -72,6 +81,7 @@ final class PhonePhrases {
         text.setLength(0);
         wordTimes = new JSONArray();
         wordReviews = new JSONArray();
+        alternatives = new JSONArray();
         confidence = 0;
         uncertain = false;
         sentenceEnd = false;
